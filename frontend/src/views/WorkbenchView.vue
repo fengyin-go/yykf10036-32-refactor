@@ -28,6 +28,8 @@
       </span>
     </p>
 
+    <WorkbenchTools :module-key="meta.key" @changed="reload" />
+
     <form class="filter-bar" @submit.prevent="reload">
       <label v-for="field in filterFields" :key="field" class="filter-item">
         <span>{{ field }}</span>
@@ -97,13 +99,22 @@
 import { computed, onMounted, ref } from 'vue'
 
 import {
+  clearPendingAction,
   createEntry,
   downloadEntries,
   listEntries,
   moduleMeta,
   runAction as applyAction,
+  savePendingAction,
 } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
+import WorkbenchTools from '@/views/WorkbenchTools.vue'
+
+// 带登记资格核验的动作：办理前本地留底，断线后可在工作台恢复。
+const GATED_ACTIONS: Record<string, string> = {
+  archive_doc: '审核归档',
+  insurance: '确认投保',
+}
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -167,9 +178,27 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  const ticket = `UI-${meta.key}-${row.id}-${action}-${Date.now()}`
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
-    if (!result.ok) throw new Error(result.message)
+    // 前端预生成 ticket：同一笔办理断线重试会复用它，重开页面也能凭它查证结果。
+    if (GATED_ACTIONS[meta.key] === action) {
+      // 先落本地留底；请求若在半路断掉，工作台会凭 ticket 恢复这次办理。
+      savePendingAction({
+        ticket,
+        module: meta.key,
+        entryId: Number(row.id),
+        entryLabel: String(row[meta.fields[0]] ?? `${meta.entity}${row.id}`),
+        action,
+        createdAt: new Date().toISOString(),
+      })
+    }
+    const result = await applyAction(meta.key, Number(row.id), action, ticket)
+    // 服务端已给出定论：本地留底即可清掉，只有真正的断线才保留待恢复。
+    if (GATED_ACTIONS[meta.key] === action) clearPendingAction(ticket)
+    if (!result.ok) {
+      const nextStep = result.receipt?.next_step
+      throw new Error(nextStep ? `${result.message}；${nextStep}` : result.message)
+    }
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'

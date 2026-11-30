@@ -3,9 +3,85 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
+from app.schemas import RecheckPayload
 from app.services import SERVICES, service_for
+from app.services.base import receipt_snapshot
+from app.services.dossier import dossier
 
 router = APIRouter(prefix="/api/cross", tags=["跨模块协作"])
+
+
+def _relic_workbench(relic: str) -> dict[str, Any]:
+    """登记条件兼容结论 + 待补核事项，供文物登记页接续和两处工作台恢复。"""
+    svc = service_for("relic_registry")
+    if svc is None or not hasattr(svc, "eligibility"):
+        raise HTTPException(404, "文物登记服务不存在")
+    return svc.eligibility(relic)
+
+
+@router.get("/registry-eligibility/{relic_name}")
+def registry_eligibility(relic_name: str) -> dict[str, Any]:
+    """登记条件兼容结论：同一份结论同时回答归档口径与投保口径。"""
+    return _relic_workbench(relic_name)
+
+
+@router.get("/rechecks")
+def rechecks(relic: str | None = None) -> dict[str, Any]:
+    """文物登记页要接续的补核事项，标明影响的是投保还是归档。"""
+    items = dossier.rechecks(relic=relic)
+    return {"items": items, "total": len(items)}
+
+
+@router.post("/rechecks")
+def run_recheck(payload: RecheckPayload) -> dict[str, Any]:
+    """补核：恢复登记阶段并回写相应待办。"""
+    svc = service_for("relic_registry")
+    if svc is None or not hasattr(svc, "recheck"):
+        raise HTTPException(404, "文物登记服务不存在")
+    return svc.recheck(
+        payload.relic,
+        reason=(payload.reason or "").strip(),
+        operator=(payload.operator or "").strip(),
+    )
+
+
+@router.get("/receipts")
+def list_receipts(
+    module: str | None = None,
+    relic: str | None = None,
+    status: str | None = None,
+    entry_id: int | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """回执台账：重开页面后核对哪笔办理真的办成、用了哪个登记阶段和动作编号。"""
+    rows = dossier.list(
+        module=module, relic=relic, status=status, entry_id=entry_id, limit=limit)
+    return {"receipts": rows, "total": len(rows)}
+
+
+@router.get("/receipts/{ticket}")
+def get_receipt(ticket: str) -> dict[str, Any]:
+    """按 ticket 查单张回执；断线重试后先用它确认上次是否已办成。"""
+    snapshot = receipt_snapshot(ticket)
+    if not snapshot["found"]:
+        raise HTTPException(404, f"回执「{ticket}」不存在")
+    return snapshot["receipts"][0]
+
+
+@router.post("/receipts/{ticket}/resolve")
+def resolve_receipt(ticket: str, payload: RecheckPayload) -> dict[str, Any]:
+    """补核后回写单张待办，标明可以回原页面继续办理。"""
+    receipt = dossier.get(ticket)
+    if receipt is None:
+        raise HTTPException(404, f"回执「{ticket}」不存在")
+    svc = service_for("relic_registry")
+    if svc is None or not hasattr(svc, "recheck"):
+        raise HTTPException(404, "文物登记服务不存在")
+    return svc.recheck(
+        payload.relic or receipt.get("relic", ""),
+        reason=(payload.reason or "").strip(),
+        operator=(payload.operator or "").strip(),
+    )
 
 
 @router.get("/summary")

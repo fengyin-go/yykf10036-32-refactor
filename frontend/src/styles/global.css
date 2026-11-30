@@ -70,3 +70,20 @@ body { margin: 0; background: #f6f8fb; color: #1f2937; }
 .analysis-chart { display: flex; align-items: flex-end; gap: 8px; height: 160px; padding: 12px 0; }
 .analysis-bar { flex: 1; border-radius: 4px 4px 0 0; background: var(--brand); min-width: 24px; position: relative; transition: height 0.4s; }
 .analysis-bar span { position: absolute; bottom: -20px; left: 50%; transform: translateX(-50%); font-size: 10px; color: var(--muted); white-space: nowrap; }
+/* 工作台附加区：登记条件兼容、补核事项与办理回执 */
+.workspace-tools { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
+.tools-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
+.tools-head h3 { margin: 0; font-size: 14px; }
+.tools-block { margin-top: 12px; border-top: 1px solid #f0f2f5; padding-top: 10px; }
+.tools-block h4 { margin: 0 0 6px; font-size: 13px; }
+.tools-summary { font-size: 13px; color: var(--muted); margin: 0 0 8px; }
+.tools-grid { display: flex; gap: 10px; flex-wrap: wrap; }
+.tools-card { flex: 1; min-width: 240px; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.tools-card strong { font-size: 13px; margin-right: 6px; }
+.tools-note { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+.tools-table { width: 100%; border-collapse: collapse; }
+.tools-table th, .tools-table td { border: 1px solid var(--border); padding: 6px 8px; font-size: 12px; text-align: left; vertical-align: top; }
+.badge { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 11px; margin-right: 4px; }
+.badge-ok { background: #e7f7ee; color: #17663a; }
+.badge-bad { background: #fdecec; color: #a1251b; }
+.badge-warn { background: #fff4e0; color: #8a5300; }

@@ -1,4 +1,9 @@
-"""archive_doc领域服务"""
+"""archive_doc领域服务
+
+审核归档的登记资格核验已收拢到 ``registry_gate`` / ``BaseModuleService``：
+本模块只声明“登记记录存在即可”（沿用旧口径，草稿、待审核、已注销都能归档），
+不再自己遍历 ``relic_registry``。
+"""
 from __future__ import annotations
 from typing import Any
 from app.services.base import BaseModuleService
@@ -6,13 +11,14 @@ from app.store import store
 
 class ArchiveDocService(BaseModuleService):
     MODULE = "archive_doc"
-    ENTITY = "\u6863\u6848"
-    OPERATION_TERM = "\u5ba1\u6838\u5f52\u6863"
-    LIST_FIELDS = ["\u6863\u6848\u7f16\u53f7", "\u6863\u6848\u7c7b\u578b", "\u5173\u8054\u6587\u7269", "\u7f16\u5236\u65e5\u671f", "\u4fdd\u5b58\u671f\u9650", "\u5f52\u6863\u4eba\u5458", "\u6863\u6848\u72b6\u6001", "\u5907\u6ce8\u8bf4\u660e"]
-    REQUIRED_FIELDS = ["\u6863\u6848\u7f16\u53f7", "\u6863\u6848\u7c7b\u578b", "\u5173\u8054\u6587\u7269"]
-    STATUS_ORDER = ["\u8349\u7a3f", "\u5f85\u5ba1\u6838", "\u5df2\u5f52\u6863", "\u5df2\u8c03\u9605"]
-    ACTION_RULES = {"\u5ba1\u6838\u5f52\u6863": "\u5df2\u5f52\u6863", "\u9000\u56de\u8865\u5145": "\u8349\u7a3f", "\u529e\u7406\u8c03\u9605": "\u5df2\u8c03\u9605"}
+    ENTITY = "档案"
+    OPERATION_TERM = "审核归档"
+    LIST_FIELDS = ["档案编号", "档案类型", "关联文物", "编制日期", "保存期限", "归档人员", "档案状态", "备注说明"]
+    REQUIRED_FIELDS = ["档案编号", "档案类型", "关联文物"]
+    STATUS_ORDER = ["草稿", "待审核", "已归档", "已调阅"]
+    ACTION_RULES = {"审核归档": "已归档", "退回补充": "草稿", "办理调阅": "已调阅"}
     NEGATIVE_ACTIONS = []
+    GATED_ACTION = "审核归档"
 
     def type_breakdown(self) -> dict[str,int]:
         rows = store.rows(self.MODULE)
@@ -33,16 +39,14 @@ class ArchiveDocService(BaseModuleService):
                 expired.append({"id":row["id"],"archive_no":row.get("档案编号"),"retention":str(row.get("保存期限",""))})
         return expired
 
-    def run_action(self, entry_id:int, action:str) -> tuple:
-        entry = store.find(self.MODULE, entry_id)
-        if entry is None: return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
-        if action == "审核归档":
-            relic = entry.get("关联文物","")
-            reg_rows = store.rows("relic_registry")
-            if not any(r.get("文物名称")==relic for r in reg_rows):
-                return None, f"关联文物「{relic}」在文物登记中不存在请先登记文物"
-        target = self.ACTION_RULES.get(action)
-        if target is None: return None, f"动作「{action}」不属于{self.MODULE}可执行范围"
-        entry["status"]=target; entry["pending"]=target!=self.STATUS_ORDER[-1]
-        entry["abnormal"]=action in self.NEGATIVE_ACTIONS
-        return entry, f"{self.ENTITY}已{action}"
+    def run_action(self, entry_id:int, action:str, context: dict[str, Any] | None = None) -> tuple:
+        with store.lock:
+            entry = store.find(self.MODULE, entry_id)
+            if entry is None: return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
+            target = self.ACTION_RULES.get(action)
+            if target is None: return None, f"动作「{action}」不属于{self.MODULE}可执行范围"
+            if action == self.GATED_ACTION:
+                return self._gated_action(entry, action, context)
+            entry["status"]=target; entry["pending"]=target!=self.STATUS_ORDER[-1]
+            entry["abnormal"]=action in self.NEGATIVE_ACTIONS
+            return entry, f"{self.ENTITY}已{action}"

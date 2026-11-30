@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import inspect
 import io
 from typing import Any
 
@@ -10,6 +11,7 @@ from fastapi.responses import StreamingResponse
 
 from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
 from app.services import service_for
+from app.services.dossier import dossier
 
 router = APIRouter(prefix="/api", tags=["业务资源"])
 
@@ -94,5 +96,25 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
-    return ActionResult(ok=entry is not None, message=message, entry=entry)
+    action = payload.action.strip()
+    ticket = (payload.ticket or "").strip() or None
+    # 只有声明了办理上下文的动作（带登记资格核验）才需要 ticket。
+    parameters = inspect.signature(service.run_action).parameters
+    if "context" in parameters:
+        entry, message = service.run_action(entry_id, action, {"ticket": ticket})
+    else:
+        entry, message = service.run_action(entry_id, action)
+    receipt = None
+    if ticket:
+        receipt = dossier.get(ticket)
+    elif entry is not None:
+        # 未显式带 ticket 时，回查这笔动作最近一张回执，保证“办成的回执可查”。
+        found = dossier.list(module=module, entry_id=entry_id, limit=1)
+        receipt = found[0] if found else None
+    return ActionResult(
+        ok=entry is not None,
+        message=message,
+        entry=entry,
+        ticket=str(receipt.get("ticket")) if receipt else ticket,
+        receipt=receipt,
+    )

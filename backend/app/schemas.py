@@ -19,6 +19,9 @@ class ActionResult(BaseModel):
     ok: bool
     message: str
     entry: dict[str, Any] | None = None
+    # 办理回执：断线后可用同一个 ticket 查证这笔办理到底有没有落库。
+    ticket: str | None = None
+    receipt: dict[str, Any] | None = None
 
 
 class EntryPayload(BaseModel):
@@ -29,3 +32,11 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 前端预先生成的幂等键；可省略，后端会自动生成。
+    ticket: str | None = None
+
+
+class RecheckPayload(BaseModel):
+    relic: str
+    reason: str | None = None
+    operator: str | None = None

@@ -77,3 +77,37 @@ npm run dev
 - 后端各业务模块位于 `backend/app/services/`，业务字段及动作由各服务声明。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 跨模块登记资格与办理回执
+
+档案归档（`archive_doc`）和保险登记（`insurance`）原先各自遍历一遍 `relic_registry`，
+现在统一走 `app/services/registry_gate.py` 的 `registration_gate`，两个模块只声明口径：
+
+| 模块 | 动作 | 口径 | 含义 |
+| --- | --- | --- | --- |
+| 档案归档 | 审核归档 | `exists` | 登记记录存在即可（草稿、待审核、已注销都能归档，沿用旧口径） |
+| 保险登记 | 确认投保 | `registered` | 必须有一条处于「已登记」阶段的记录 |
+
+拒绝文案保持原样；`GET /api/cross/registry-eligibility/{文物名称}` 返回“登记条件兼容结论”，
+一次同时给出两个口径的结论、当前阶段与补核事项。
+
+办理动作会落一张回执（`app/services/dossier.py`）：
+
+- 请求可带 `ticket`（幂等键）。断线重试用同一个 ticket 只会拿到同一张回执，不会重复办理；
+  ticket 已被其它模块/动作占用时直接拒绝，避免把归档回执当成投保依据。
+- 办成的回执记录实际使用的登记阶段、动作编号（`ACT-...`）和登记记录快照；
+  注销不会改写已办成回执的依据。
+- 文物注销时，尚未办成的在途回执标为“注销冲突 / 待补核”，并标明影响的是投保还是归档。
+- 文物登记页可接续补核事项；补核恢复登记阶段后回写这些待办，保险页和档案页再按各自口径继续办理。
+
+相关接口：
+
+- `GET /api/cross/registry-eligibility/{文物名称}` 登记条件兼容结论
+- `GET /api/cross/rechecks?relic=` 待补核事项（按文物聚合，标明影响归档/投保）
+- `POST /api/cross/rechecks` 补核并回写待办 `{relic, reason, operator}`
+- `GET /api/cross/receipts?module=&relic=&status=&entry_id=` 回执台账
+- `GET /api/cross/receipts/{ticket}` 单张回执
+- 动作接口 `POST /api/{module}/{id}/actions` 新增可选 `ticket` 字段，响应新增 `ticket`、`receipt`
+
+前端文物登记、档案归档、保险登记三个工作台会在列表上方展示对应面板：
+文物登记页接续补核事项，档案/保险页核验登记条件、按回执恢复未收到结果的办理。
